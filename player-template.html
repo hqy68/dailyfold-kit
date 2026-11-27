@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daily Fold · 3D instructions</title>
+<style>
+:root{--mat:#0d3a32;--mat2:#0a2f29;--paper:#f3e9d6;--paper2:#e7dcc6;--ember:#e4522c;--ink:#10221e;--soft:#b9d3c9}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--mat);color:var(--paper);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.wrap{max-width:1180px;margin:0 auto;padding:24px max(4vw,16px)}h1{font-size:clamp(34px,5vw,56px);line-height:1.05;margin:0 0 8px}
+.meta{color:var(--soft);margin:0 0 6px}.sum{max-width:62ch;color:var(--soft);margin:0 0 20px;font-size:17px}
+.v{position:relative;background:var(--mat2);border-radius:20px;overflow:hidden;height:min(64vh,580px);min-height:340px}
+.v canvas{position:absolute;inset:0;width:100%!important;height:100%!important;cursor:grab;touch-action:pan-y}
+.cap{position:absolute;left:12px;right:12px;top:12px;background:rgba(10,47,41,.88);border-radius:14px;padding:10px 14px;font-size:15px}
+.cap b{display:block}.ctrl{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px;align-items:center;background:rgba(10,47,41,.9);border-radius:999px;padding:6px}
+button{width:44px;height:44px;border-radius:50%;border:0;background:#174a40;color:var(--paper);font-size:18px;cursor:pointer;flex:none}button.p{background:var(--ember)}
+input[type=range]{flex:1;accent-color:var(--ember);min-height:44px}
+ol{list-style:none;padding:0;margin:24px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+li{background:var(--paper);color:var(--ink);border-radius:16px;overflow:hidden}.dg{background:var(--paper2);aspect-ratio:4/3;display:grid;place-items:center}.dg svg{width:88%;height:88%}
+.tx{padding:12px 14px 14px}.rec{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}button.wide{width:auto;border-radius:999px;padding:0 20px;background:var(--ember);font-size:16px;font-weight:600}button.wide:disabled{opacity:.6}#rs{color:var(--soft);font-size:15px}.err{background:#5a1d12;padding:12px 16px;border-radius:12px}.tx p{margin:4px 0 0;font-size:15px;color:#33433e}.note{color:var(--soft);font-size:13px;margin-top:18px}
+</style></head><body><div class="wrap">
+<h1 id="t"></h1><p class="meta" id="meta"></p><p class="sum" id="sum"></p><p class="err" id="err" hidden></p>
+<div class="v" id="v"><div class="cap" id="cap" aria-live="polite"></div>
+<div class="ctrl"><button id="pv" aria-label="Previous step">‹</button><button id="pl" class="p" aria-label="Play or pause">▶</button><button id="nx" aria-label="Next step">›</button><input id="sc" type="range" min="0" step="0.01" value="0" aria-label="Scrub through the folds"></div></div>
+<div class="rec"><button id="rec" class="wide" type="button">● Record video</button><span id="rs" aria-live="polite"></span></div><ol id="steps"></ol><p class="note">Drag the 3D model to look around. “Record video” plays every step and saves a 1280×720 video with captions (open this file in Chrome, Edge or Safari, not inside the Drive preview). The 3D player needs an internet connection to load three.js; the diagrams above work offline.</p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// Fold engine: turns a fold program (from the model manifest) into flat states + animation frames.
+const FoldEngine = (() => {
+  const LZ = 0.014;
+  const side = (p, a, b) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  const area = ps => { let s = 0; for (let i = 0; i < ps.length; i++) { const p = ps[i], q = ps[(i + 1) % ps.length]; s += p.x * q.y - q.x * p.y; } return s / 2; };
+  const lerpP = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, u: p.u + (q.u - p.u) * t, v: p.v + (q.v - p.v) * t });
+  function clip(ps, a, b, sg) {
+    const out = [];
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i], q = ps[(i + 1) % ps.length];
+      const sp = side(p, a, b) * sg, sq = side(q, a, b) * sg;
+      if (sp >= -1e-9) out.push(p);
+      if ((sp > 1e-9 && sq < -1e-9) || (sp < -1e-9 && sq > 1e-9)) out.push(lerpP(p, q, sp / (sp - sq)));
+    }
+    return out.length >= 3 && Math.abs(area(out)) > 1e-7 ? out : null;
+  }
+  function normalize(faces) {
+    const ls = [...new Set(faces.map(f => f.L))].sort((x, y) => x - y);
+    faces.forEach(f => (f.L = ls.indexOf(f.L)));
+    return faces;
+  }
+  const P = a => ({ x: a[0], y: a[1] });
+  function split(state, st) {
+    const a = P(st.line[0]), b = P(st.line[1]), m = P(st.move);
+    const sg = Math.sign(side(m, a, b));
+    const parts = [];
+    for (const f of state.faces) {
+      const s = f.p.map(p => side(p, a, b) * sg);
+      if (s.every(v => v >= -1e-9)) parts.push({ p: f.p, L: f.L, mv: true });
+      else if (s.every(v => v <= 1e-9)) parts.push({ p: f.p, L: f.L, mv: false });
+      else {
+        const A = clip(f.p, a, b, sg), B = clip(f.p, a, b, -sg);
+        if (A) parts.push({ p: A, L: f.L, mv: true });
+        if (B) parts.push({ p: B, L: f.L, mv: false });
+      }
+    }
+    return { parts, a, b, m };
+  }
+  function reflect(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2;
+    const fx = a.x + t * dx, fy = a.y + t * dy;
+    return { x: 2 * fx - p.x, y: 2 * fy - p.y, u: p.u, v: p.v };
+  }
+  function bbox(faces) {
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    faces.forEach(f => f.p.forEach(p => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }));
+    return { x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+  }
+  function build(model) {
+    const start = { faces: [{ p: model.paper.shape.map(c => ({ x: c[0], y: c[1], u: c[0], v: c[1] })), L: 0 }], decals: false };
+    const states = [start], plans = [];
+    let s = start;
+    for (const st of model.steps) {
+      let plan = { st }, next;
+      if (st.type === 'fold' || st.type === 'crease') {
+        const sp = split(s, st);
+        const mv = sp.parts.filter(p => p.mv), stt = sp.parts.filter(p => !p.mv);
+        const la = Math.min(...mv.map(p => p.L)), lb = Math.max(...mv.map(p => p.L));
+        const maxS = stt.length ? Math.max(...stt.map(p => p.L)) : la - 1;
+        const minS = stt.length ? Math.min(...stt.map(p => p.L)) : lb + 1;
+        const valley = st.dir !== 'mountain';
+        Object.assign(plan, sp, { valley, axisZ: valley ? Math.max(maxS, lb) + 0.5 : Math.min(minS, la) - 0.5 });
+        if (st.type === 'crease') next = { faces: sp.parts.map(p => ({ p: p.p, L: p.L })), decals: s.decals };
+        else next = {
+          faces: normalize(sp.parts.map(p => p.mv
+            ? { p: p.p.map(q => reflect(q, sp.a, sp.b)), L: valley ? maxS + 1 + (lb - p.L) : minS - 1 - (p.L - la) }
+            : { p: p.p, L: p.L })), decals: s.decals
+        };
+      } else if (st.type === 'turn') {
+        const bb = bbox(s.faces);
+        const maxL = Math.max(...s.faces.map(f => f.L));
+        Object.assign(plan, { cx: bb.cx, axisZ: maxL / 2 });
+        next = { faces: normalize(s.faces.map(f => ({ p: f.p.map(q => ({ x: 2 * bb.cx - q.x, y: q.y, u: q.u, v: q.v })), L: -f.L }))), decals: s.decals };
+      } else {
+        next = { faces: s.faces, decals: true };
+      }
+      plans.push(plan); states.push(next); s = next;
+    }
+    return { states, plans, final: s };
+  }
+  const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  function rot(P3, A, d, th) {
+    const v = [P3[0] - A[0], P3[1] - A[1], P3[2] - A[2]];
+    const c = Math.cos(th), s = Math.sin(th), dv = d[0] * v[0] + d[1] * v[1];
+    const cr = [d[1] * v[2], -d[0] * v[2], d[0] * v[1] - d[1] * v[0]];
+    return [A[0] + v[0] * c + cr[0] * s + d[0] * dv * (1 - c), A[1] + v[1] * c + cr[1] * s + d[1] * dv * (1 - c), A[2] + v[2] * c + cr[2] * s];
+  }
+  // Returns {polys:[[x,y,z]...], decal: 0..1, lift}
+  function frame(B, i, t) {
+    if (i >= B.plans.length || t <= 0) {
+      const s = B.states[Math.min(i, B.states.length - 1)];
+      return { polys: s.faces.map(f => f.p.map(p => [p.x, p.y, f.L * LZ])), decal: s.decals ? 1 : 0 };
+    }
+    const pl = B.plans[i], st = pl.st, e = ease(Math.min(1, t));
+    const prev = B.states[i];
+    if (st.type === 'fold' || st.type === 'crease') {
+      const dx = pl.b.x - pl.a.x, dy = pl.b.y - pl.a.y, l = Math.hypot(dx, dy);
+      let d = [dx / l, dy / l];
+      const rx = pl.m.x - pl.a.x, ry = pl.m.y - pl.a.y, dot = rx * d[0] + ry * d[1];
+      const px = rx - dot * d[0], py = ry - dot * d[1];
+      const cz = d[0] * py - d[1] * px;
+      if ((pl.valley && cz < 0) || (!pl.valley && cz > 0)) d = [-d[0], -d[1]];
+      const th = st.type === 'crease' ? Math.PI * 0.93 * (t < .5 ? ease(t * 2) : ease(2 - t * 2)) : Math.PI * e;
+      const A = [pl.a.x, pl.a.y, pl.axisZ * LZ];
+      if (st.type === 'fold' && t >= 1) return frame(B, i + 1, 0);
+      return { polys: pl.parts.map(p => p.p.map(q => { const P3 = [q.x, q.y, p.L * LZ]; return p.mv ? rot(P3, A, d, th) : P3; })), decal: prev.decals ? 1 : 0 };
+    }
+    if (st.type === 'turn') {
+      if (t >= 1) return frame(B, i + 1, 0);
+      const A = [pl.cx, 0, pl.axisZ * LZ], lift = Math.sin(Math.PI * e) * 0.55;
+      return { polys: prev.faces.map(f => f.p.map(q => { const r = rot([q.x, q.y, f.L * LZ], A, [0, 1], Math.PI * e); r[2] += lift; return r; })), decal: prev.decals ? 1 : 0 };
+    }
+    return { polys: prev.faces.map(f => f.p.map(p => [p.x, p.y, f.L * LZ])), decal: e };
+  }
+  return { build, frame, area, bbox, reflect, LZ };
+})();
+function stepSVG(m, B, i, final) {
+  const s = B.states[i], pl = B.plans[i], ink = "#10221e", red = "#b8361a";
+  const nxt = B.states[Math.min(i + 1, B.states.length - 1)];
+  const bb = FoldEngine.bbox(final ? s.faces : s.faces.concat(nxt.faces));
+  const mg = 0.18, x0 = bb.x0 - mg, y0 = -bb.y1 - mg, w = bb.x1 - bb.x0 + 2 * mg, h = bb.y1 - bb.y0 + 2 * mg;
+  const pts = p => p.map(q => `${q.x.toFixed(4)},${(-q.y).toFixed(4)}`).join(" ");
+  let g = [...s.faces].sort((a, b) => a.L - b.L).map(f =>
+    `<polygon points="${pts(f.p)}" fill="${FoldEngine.area(f.p) > 0 ? m.paper.front : m.paper.back}" stroke="${ink}" stroke-width="0.012" stroke-linejoin="round"/>`).join("");
+  if ((s.decals || final) && m.decals) g += m.decals.map(e => `<ellipse cx="${e[0]}" cy="${-e[1]}" rx="${e[2]}" ry="${e[3]}" fill="${ink}"/>`).join("");
+  if (!final && pl) {
+    const st = pl.st;
+    if (st.type === "fold" || st.type === "crease") {
+      const a = pl.a, b = pl.b, L = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, k = 4;
+      g += `<clipPath id="c"><rect x="${x0}" y="${y0}" width="${w}" height="${h}"/></clipPath>`;
+      g += `<line x1="${a.x - ux * k}" y1="${-(a.y - uy * k)}" x2="${b.x + ux * k}" y2="${-(b.y + uy * k)}" clip-path="url(#c)" stroke="${ink}" stroke-width="0.02" stroke-dasharray="${st.dir === "mountain" ? "0.07 0.03 0.02 0.03" : "0.07 0.04"}"/>`;
+      let cx = 0, cy = 0, n = 0; pl.parts.filter(p => p.mv).forEach(p => p.p.forEach(q => { cx += q.x; cy += q.y; n++; })); cx /= n; cy /= n;
+      const r = FoldEngine.reflect({ x: cx, y: cy }, a, b), mx = (cx + r.x) / 2, my = (cy + r.y) / 2, ox = -(r.y - cy) * 0.35, oy = (r.x - cx) * 0.35;
+      g += `<path d="M${cx},${-cy} Q${mx + ox},${-(my + oy)} ${r.x},${-r.y}" fill="none" stroke="${red}" stroke-width="0.03" stroke-linecap="round" marker-end="url(#ar)"/>`;
+      if (st.type === "crease") g += `<path d="M${r.x},${-r.y} Q${mx - ox},${-(my - oy)} ${cx},${-cy}" fill="none" stroke="${red}" stroke-width="0.02" stroke-dasharray="0.04 0.03"/>`;
+    } else if (st.type === "turn") {
+      const c = bb.cx, y = -bb.y1 - 0.02;
+      g += `<path d="M${c - 0.5},${y} A0.5 0.22 0 0 1 ${c + 0.5},${y}" fill="none" stroke="${red}" stroke-width="0.03" marker-end="url(#ar)"/>`;
+    }
+  }
+  const label = final ? `${m.title}, finished` : `${m.title}, step ${i + 1}: ${m.steps[i].title}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="800" height="${Math.round(800 * h / w)}" role="img" aria-label="${label.replace(/[<&"]/g, "")}"><defs><marker id="ar" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="${red}"/></marker></defs><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#e7dcc6"/>${g}</svg>`;
+}
+</script>
+<script>
+{
+const M = __MODEL_JSON__;
+const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let B; try { B = FoldEngine.build(M); } catch (e) { $("err").hidden = false; $("err").textContent = "This model.json could not be folded: " + e.message; throw e; }
+const N = M.steps.length;
+document.title = M.title + " · Daily Fold";
+$("t").textContent = M.title; $("meta").textContent = `${M.difficulty} · ${M.minutes} min · ${N} steps · ${M.paper.size}`; $("sum").textContent = M.summary;
+const inline = (i, fin) => stepSVG(M, B, i, fin).replace(/ width="800" height="\d+"/, "").replace(/id="(c|ar)"/g, (_, x) => `id="${x}${i}"`).replace(/url\(#(c|ar)\)/g, (_, x) => `url(#${x}${i})`);
+$("steps").innerHTML = M.steps.map((s, i) => `<li><div class="dg">${inline(i, false)}</div><div class="tx"><b>Step ${i + 1} · ${esc(s.title)}</b><p>${esc(s.text)}</p></div></li>`).join("") + `<li><div class="dg">${inline(N, true)}</div><div class="tx"><b>Finished</b><p>${esc(M.summary)}</p></div></li>`;
+const capText = k => k >= N ? ["Finished · " + M.title, window.__dfManual ? M.summary : "Drag to look around."] : ["Step " + (k + 1) + " of " + N + " · " + M.steps[k].title, M.steps[k].text];
+const cap = i => { const [a, b] = capText(Math.min(i, N)); $("cap").innerHTML = "<b>" + esc(a) + "</b>" + esc(b); };
+if (!window.THREE) { $("v").style.display = "none"; $("rec").disabled = true; $("rs").textContent = "3D player needs an internet connection (three.js)."; } else {
+  const host = $("v"), r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(Math.min(2, devicePixelRatio)); r.shadowMap.enabled = true; host.prepend(r.domElement);
+  const sc = new THREE.Scene(); sc.background = new THREE.Color(0x0a2f29); const cam = new THREE.PerspectiveCamera(32, 1, .1, 50);
+  sc.add(new THREE.HemisphereLight(0xfff4e0, 0x0d3a32, .75)); const dl = new THREE.DirectionalLight(0xfff1dc, .9); dl.position.set(-3, 6, 3); dl.castShadow = true; Object.assign(dl.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 }); sc.add(dl);
+  const c = document.createElement("canvas"); c.width = c.height = 512; const x = c.getContext("2d"); x.fillStyle = "#0f4036"; x.fillRect(0, 0, 512, 512);
+  for (let i = 0; i <= 64; i++) { x.strokeStyle = i % 8 ? "#174c41" : "#2b6a5b"; x.beginPath(); x.moveTo(i * 8, 0); x.lineTo(i * 8, 512); x.moveTo(0, i * 8); x.lineTo(512, i * 8); x.stroke(); }
+  const mat = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(c), roughness: 1 })); mat.rotation.x = -Math.PI / 2; mat.receiveShadow = true; sc.add(mat);
+  const g = new THREE.Group(); g.scale.setScalar(1.3); sc.add(g);
+  const pm = new THREE.MeshStandardMaterial({ color: M.paper.front, side: THREE.DoubleSide, flatShading: true, roughness: .92, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  pm.onBeforeCompile = s => { s.uniforms.backColor = { value: new THREE.Color(M.paper.back) }; s.fragmentShader = "uniform vec3 backColor;\n" + s.fragmentShader.replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vec4( gl_FrontFacing ? diffuse : backColor, opacity );"); };
+  const geo = new THREE.BufferGeometry(), mesh = new THREE.Mesh(geo, pm); mesh.castShadow = true; g.add(mesh);
+  const lg = new THREE.BufferGeometry(); g.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x5b3a2a, transparent: true, opacity: .45 })));
+  const dec = (M.decals || []).map(e => { const d = new THREE.Mesh(new THREE.CircleGeometry(1, 24), new THREE.MeshBasicMaterial({ color: 0x10221e })); d.rotation.x = -Math.PI / 2; d.userData.e = e; g.add(d); return d; });
+  function set(i, t) { const F = FoldEngine.frame(B, i, t), pos = [], ln = []; let top = 0;
+    F.polys.forEach(p => { const v = p.map(q => [q[0], q[2] + .004, -q[1]]); v.forEach(q => top = Math.max(top, q[1]));
+      for (let k = 1; k < v.length - 1; k++) pos.push(...v[0], ...v[k], ...v[k + 1]); for (let k = 0; k < v.length; k++) ln.push(...v[k], ...v[(k + 1) % v.length]); });
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals(); geo.computeBoundingSphere();
+    lg.setAttribute("position", new THREE.Float32BufferAttribute(ln, 3)); lg.computeBoundingSphere();
+    dec.forEach(d => { const e = d.userData.e, k = F.decal; d.visible = k > .01; d.scale.set(e[2] * k, e[3] * k, 1); d.position.set(e[0], top + .003, -e[1]); }); }
+  let ry = 0, rx = 0, drag = null, pose = 0;
+  r.domElement.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, ry, rx }; r.domElement.setPointerCapture(e.pointerId); });
+  r.domElement.addEventListener("pointermove", e => { if (!drag) return; ry = drag.ry + (e.clientX - drag.x) * .01; rx = Math.max(-.6, Math.min(1.2, drag.rx + (e.clientY - drag.y) * .006)); });
+  ["pointerup", "pointercancel"].forEach(n => r.domElement.addEventListener(n, () => drag = null));
+  const fit = () => { const w = host.clientWidth, h = host.clientHeight; r.setSize(w, h, false); cam.aspect = w / h; const d = 6.8 / Math.min(1, cam.aspect * .95); cam.position.set(0, d * .78, d * .62); cam.lookAt(0, .1, .15); cam.updateProjectionMatrix(); };
+  new ResizeObserver(fit).observe(host); fit();
+  const pb = { pos: 0, target: N, playing: true }, sl = $("sc"); sl.max = N;
+  const icon = () => $("pl").textContent = pb.playing ? "❚❚" : "▶";
+  $("pl").onclick = () => { if (pb.playing) { pb.playing = false; pb.target = pb.pos; } else { if (pb.pos >= N) pb.pos = 0; pb.playing = true; pb.target = N; } icon(); };
+  $("nx").onclick = () => { const i = pb.pos % 1 > 1e-6 ? Math.ceil(pb.pos) : Math.round(pb.pos); pb.playing = false; pb.pos = Math.min(i, N); pb.target = Math.min(i + 1, N); icon(); };
+  $("pv").onclick = () => { pb.playing = false; pb.pos = pb.target = Math.max(0, Math.ceil(pb.pos - 1.001)); icon(); };
+  sl.oninput = () => { pb.playing = false; pb.pos = pb.target = +sl.value; icon(); };
+  addEventListener("keydown", e => { if (e.key === "ArrowRight") $("nx").click(); if (e.key === "ArrowLeft") $("pv").click(); });
+  let last = performance.now(), shown = -1, manual = false; icon();
+  (function loop(now) { if (manual) return; const dt = Math.max(0, Math.min(.05, (now - last) / 1000)); last = now;
+    if (pb.pos < pb.target) pb.pos = Math.min(pb.target, pb.pos + dt / 1.6); if (pb.playing && pb.pos >= N) { pb.playing = false; icon(); }
+    const i = Math.floor(pb.pos + 1e-6); set(i, pb.pos - i); sl.value = pb.pos; const k = pb.pos >= N ? N : i; if (k !== shown) { shown = k; cap(k); }
+    pose += ((pb.pos >= N ? .8 : 0) - pose) * .05; g.rotation.y += (ry + pose * Math.sin(now * .0007) * .35 - g.rotation.y) * .12; g.rotation.x += (rx + pose - g.rotation.x) * .12; g.position.y = pose * 1.2;
+    cam.lookAt(0, .05 + pose * .75, .15 - pose * .15); r.render(sc, cam); requestAnimationFrame(loop); })(last);
+
+  const wrapText = (o, t, max) => { const words = String(t).split(" "), lines = []; let l = ""; for (const w of words) { const n = l ? l + " " + w : w; if (o.measureText(n).width > max && l) { lines.push(l); l = w; } else l = n; } if (l) lines.push(l); return lines; };
+  function compose(o, W, H, pos) {
+    const src = r.domElement, s = Math.max(W / src.width, H / src.height), dw = src.width * s, dh = src.height * s;
+    o.fillStyle = "#0a2f29"; o.fillRect(0, 0, W, H); o.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    const [a, b] = capText(Math.min(Math.floor(pos + 1e-6), N));
+    o.font = "24px system-ui, sans-serif"; const lines = wrapText(o, b, W - 120);
+    const bh = 70 + lines.length * 32; o.fillStyle = "rgba(10,47,41,.88)"; o.beginPath(); o.roundRect ? o.roundRect(30, H - bh - 30, W - 60, bh, 18) : o.rect(30, H - bh - 30, W - 60, bh); o.fill();
+    o.fillStyle = "#f3e9d6"; o.font = "600 30px system-ui, sans-serif"; o.fillText(a, 60, H - bh + 14);
+    o.fillStyle = "#b9d3c9"; o.font = "24px system-ui, sans-serif"; lines.forEach((l, i) => o.fillText(l, 60, H - bh + 52 + i * 32));
+    o.fillStyle = "#e4522c"; o.fillRect(30, H - 14, (W - 60) * Math.min(1, pos / N), 6);
+  }
+  // Deterministic frame hook for headless recording: DF.frame(pos, pose, spin) -> JPEG data URL (1280x720)
+  const dfOut = document.createElement("canvas"); dfOut.width = 1280; dfOut.height = 720;
+  window.DF = { N, id: M.id, title: M.title, frame(pos, pose, spin) {
+    manual = true; window.__dfManual = true; pb.playing = false; pb.pos = pb.target = pos; const i = Math.min(Math.floor(pos + 1e-6), N); set(i, pos - i);
+    g.rotation.set(pose, spin || 0, 0); g.position.y = pose * 1.2; cam.lookAt(0, .05 + pose * .75, .15 - pose * .15); r.render(sc, cam);
+    compose(dfOut.getContext("2d"), 1280, 720, pos); return dfOut.toDataURL("image/jpeg", 0.9); } };
+  // ---- record video: replay all steps onto a 1280x720 canvas with burned-in captions ----
+  const recBtn = $("rec");
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { recBtn.disabled = true; $("rs").textContent = "Video recording isn't supported in this browser."; }
+  recBtn.onclick = () => {
+    const W = 1280, H = 720, out = document.createElement("canvas"); out.width = W; out.height = H; const o = out.getContext("2d");
+    const type = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)) || "video/webm";
+    const recr = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 6e6 }), chunks = [];
+    recr.ondataavailable = e => e.data.size && chunks.push(e.data);
+    recr.onstop = () => { const blob = new Blob(chunks, { type }), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = M.id + "-instructions." + (type.includes("mp4") ? "mp4" : "webm"); document.body.appendChild(a); a.click(); a.remove(); recBtn.disabled = false; $("rs").textContent = "Saved " + a.download + " (" + (blob.size / 1048576).toFixed(1) + " MB)"; };
+    pb.pos = 0; pb.target = N; pb.playing = true; ry = 0; rx = 0; icon(); recBtn.disabled = true; $("rs").textContent = "Recording… keep this tab open";
+    let holdUntil = 0; recr.start(250);
+    (function frame(now) {
+      compose(o, W, H, pb.pos);
+      if (pb.pos >= N && !holdUntil) holdUntil = now + 3500;
+      if (holdUntil && now > holdUntil) { recr.stop(); return; }
+      requestAnimationFrame(frame);
+    })(performance.now());
+  };
+}
+cap(0);
+}
+</script></body></html>

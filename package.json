@@ -1,0 +1,3 @@
+{ "name": "dailyfold-kit", "version": "2.0.0", "private": true,
+  "description": "Fold engine, validator, renderer, 3D player and video recorder for Daily Fold",
+  "dependencies": { "sharp": "^0.35.5", "three": "0.128.0" } }

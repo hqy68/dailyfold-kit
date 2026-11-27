@@ -1,0 +1,147 @@
+{
+ "schema": "dailyfold/model@1",
+ "id": "ember-fox",
+ "title": "Ember Fox",
+ "date": "2026-11-27",
+ "category": "Animals",
+ "difficulty": "Easy",
+ "minutes": 3,
+ "summary": "A friendly fox face from one square. Two angled folds from the snout point turn the corners into pricked-up ears.",
+ "paper": {
+  "size": "15 × 15 cm square",
+  "front": "#f3e9d6",
+  "back": "#e4522c",
+  "frontName": "cream",
+  "backName": "vermilion",
+  "shape": [
+   [
+    0,
+    1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    1,
+    0
+   ]
+  ]
+ },
+ "decals": [
+  [
+   -0.22,
+   -0.28,
+   0.075,
+   0.05
+  ],
+  [
+   0.22,
+   -0.28,
+   0.075,
+   0.05
+  ],
+  [
+   0,
+   -0.9,
+   0.07,
+   0.06
+  ]
+ ],
+ "steps": [
+  {
+   "type": "fold",
+   "dir": "valley",
+   "line": [
+    [
+     -1,
+     0
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "move": [
+    0,
+    0.5
+   ],
+   "title": "Fold into a triangle",
+   "text": "Set the square as a diamond, cream side up. Bring the top corner down to the bottom corner and crease firmly."
+  },
+  {
+   "type": "crease",
+   "dir": "valley",
+   "line": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     -1
+    ]
+   ],
+   "move": [
+    -0.5,
+    -0.2
+   ],
+   "title": "Pinch a centre line",
+   "text": "Fold the left corner onto the right corner, pinch a crease near the bottom point only, then unfold. This marks the snout."
+  },
+  {
+   "type": "fold",
+   "dir": "valley",
+   "line": [
+    [
+     -0.6,
+     0
+    ],
+    [
+     0,
+     -1
+    ]
+   ],
+   "move": [
+    -0.9,
+    -0.02
+   ],
+   "title": "Raise the left ear",
+   "text": "Fold the left corner up along a line from the bottom point to a spot one fifth of the way in along the top edge. The tip pokes above the top."
+  },
+  {
+   "type": "fold",
+   "dir": "valley",
+   "line": [
+    [
+     0.6,
+     0
+    ],
+    [
+     0,
+     -1
+    ]
+   ],
+   "move": [
+    0.9,
+    -0.02
+   ],
+   "title": "Raise the right ear",
+   "text": "Repeat on the right so both ears match. Line the fold up with the centre pinch so the head stays symmetrical."
+  },
+  {
+   "type": "turn",
+   "title": "Turn it over",
+   "text": "Flip the model over side to side. The smooth vermilion face is now the front, with the ears peeking up behind it."
+  },
+  {
+   "type": "decal",
+   "title": "Give it a face",
+   "text": "Draw two eyes a third of the way down and a nose on the bottom point with a dark marker."
+  }
+ ]
+}
